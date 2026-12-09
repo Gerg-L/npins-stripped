@@ -17,10 +17,7 @@ use serde::{
     Serialize,
 };
 
-pub mod channel;
-pub mod container;
 pub mod git;
-pub mod pypi;
 pub mod urlpin;
 
 /// Create the `Pin` type
@@ -178,9 +175,6 @@ macro_rules! mk_pin {
 mk_pin! {
     (Git, git, "git repository", git::GitPin),
     (GitRelease, git_release, "git release tag", git::GitReleasePin),
-    (PyPi, pypi, "pypi package", pypi::Pin),
-    (Channel, channel, "Nix channel", channel::Pin),
     (Url, url, "url", urlpin::UrlPin),
     (MutableUrl, mutable_url, "mutable url", urlpin::MutableUrlPin),
-    (Container, container, "OCI Container", container::Pin),
 }

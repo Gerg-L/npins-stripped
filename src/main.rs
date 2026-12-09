@@ -1,6 +1,5 @@
 //! The main CLI application
 pub mod diff;
-pub mod import;
 pub mod nix;
 pub mod opts;
 pub mod pins;
@@ -11,9 +10,7 @@ use crate::{
     opts::{
         AddCommands,
         AddOpts,
-        ChannelAddOpts,
         Command,
-        ContainerAddOpts,
         ForgejoAddOpts,
         FreezeOpts,
         GenericGitAddOpts,
@@ -22,12 +19,8 @@ use crate::{
         GitForgeOpts,
         GitHubAddOpts,
         GitLabAddOpts,
-        ImportFlakeOpts,
-        ImportLonOpts,
-        ImportNivOpts,
         InitOpts,
         Opts,
-        PyPiAddOpts,
         RemoveOpts,
         ShowOpts,
         TarballAddOpts,
@@ -229,17 +222,6 @@ pub struct NixPins {
 }
 
 impl NixPins {
-    /// Create a new `NixPins` with a pin `nixpkgs` pointing to the
-    /// `nixos-unstable` channel
-    pub fn new_with_nixpkgs() -> Self {
-        let mut pins = BTreeMap::new();
-        pins.insert(
-            "nixpkgs".to_owned(),
-            channel::Pin::new("nixos-unstable", channel::NIXPKGS_ARTIFACT).into(),
-        );
-        Self { pins }
-    }
-
     /// Custom manual deserialize wrapper that checks the version
     pub fn from_json_versioned(value: serde_json::Value) -> anyhow::Result<Self> {
         versions::from_value_versioned(value)
@@ -453,23 +435,6 @@ impl UpdateStrategy {
     }
 }
 
-impl ChannelAddOpts {
-    pub fn add(&self) -> Result<(Option<String>, Pin)> {
-        Ok((
-            Some(if self.artifact == channel::NIXPKGS_ARTIFACT {
-                self.channel_name.clone()
-            } else {
-                format!("{}-{}", self.channel_name, self.artifact)
-            }),
-            channel::Pin {
-                name: self.channel_name.clone(),
-                artifact: self.artifact.clone(),
-            }
-            .into(),
-        ))
-    }
-}
-
 impl GenericGitAddOpts {
     fn add(&self, repository: git::Repository) -> Result<Pin> {
         Ok(match &self.branch {
@@ -587,35 +552,6 @@ impl GitAddOpts {
     }
 }
 
-impl PyPiAddOpts {
-    pub fn add(&self) -> Result<(Option<String>, Pin)> {
-        Ok((Some(self.package_name.clone()), {
-            let pin = pypi::Pin {
-                name: self.package_name.clone(),
-                version_upper_bound: self.version_upper_bound.clone(),
-            };
-            let version = self.at.as_ref().map(|at| GenericVersion {
-                version: at.clone(),
-            });
-            (pin, version).into()
-        }))
-    }
-}
-
-impl ContainerAddOpts {
-    pub fn add(&self) -> Result<(Option<String>, Pin)> {
-        Ok((
-            Some(self.image_name.clone()),
-            container::Pin {
-                image_name: self.image_name.clone(),
-                image_tag: self.image_tag.clone(),
-                arch: self.arch.clone(),
-            }
-            .into(),
-        ))
-    }
-}
-
 impl TarballAddOpts {
     pub async fn add(&self) -> Result<(Option<String>, Pin)> {
         // Delegate to `UrlAddOpts`
@@ -650,15 +586,12 @@ impl UrlAddOpts {
 impl AddOpts {
     async fn run(&self) -> Result<(String, Pin)> {
         let (name, mut pin) = match &self.command {
-            AddCommands::Channel(c) => c.add()?,
             AddCommands::Git(g) => g.add().await?,
             AddCommands::GitHub(gh) => gh.add()?,
             AddCommands::Forgejo(fg) => fg.add()?,
             AddCommands::GitLab(gl) => gl.add()?,
-            AddCommands::PyPi(p) => p.add()?,
             AddCommands::Tarball(p) => p.add().await?,
             AddCommands::Url(p) => p.add(false).await?,
-            AddCommands::Container(p) => p.add()?,
         };
 
         let name = match (&self.name, name) {
@@ -750,22 +683,9 @@ impl Opts {
             return Ok(());
         }
 
-        let initial_pins = if o.bare {
+        let initial_pins =  {
             log::info!("Writing initial lock file (empty)");
             NixPins::default()
-        } else {
-            log::info!(
-                "Writing initial lock file with nixpkgs entry (need to fetch latest build first)"
-            );
-            let mut pin = NixPins::new_with_nixpkgs();
-            Self::update_one(
-                "nixpkgs",
-                pin.pins.get_mut("nixpkgs").unwrap(),
-                UpdateStrategy::Full,
-            )
-            .await
-            .context("Failed to fetch initial nixpkgs entry")?;
-            pin
         };
         self.write_pins(&initial_pins)?;
         log::info!(
@@ -1169,243 +1089,6 @@ impl Opts {
         Ok(())
     }
 
-    async fn import_niv(&self, o: &ImportNivOpts) -> Result<()> {
-        let mut pins = self.read_pins()?;
-
-        let niv: BTreeMap<String, serde_json::Value> =
-            serde_json::from_reader(File::open(&o.path).context(anyhow::format_err!(
-                "Could not open sources.json at '{}'",
-                o.path.canonicalize().unwrap_or_else(|_| o.path.clone()).display()
-            ))?)
-            .context("Niv file is not a valid JSON dict")?;
-        log::info!(
-            "Note that all the imported entries will be updated so they won't necessarily point to the same commits as before!"
-        );
-
-        async fn import(
-            name: &str,
-            pin: Option<&serde_json::Value>,
-            npins: &mut NixPins,
-            niv: &BTreeMap<String, serde_json::Value>,
-        ) -> Result<()> {
-            let pin = pin
-                .or_else(|| niv.get(name))
-                .with_context(|| anyhow::format_err!("Pin '{name}' not found in sources.json"))?;
-            anyhow::ensure!(
-                !npins.pins.contains_key(name),
-                "Pin '{}' exists in both files, this is a collision. Please delete the entry in one of the files.",
-                name
-            );
-
-            let pin: import::NivPin = serde_json::from_value(pin.clone())
-                .context("Pin is either invalid, or we don't support it")?;
-            let mut pin: Pin = pin
-                .try_into()
-                .context("Could not convert pin to npins format")?;
-            pin.update().await.context("Failed to update the pin")?;
-            pin.fetch().await.context("Failed to update the pin")?;
-            npins.pins.insert(name.to_string(), pin);
-
-            Ok(())
-        }
-
-        if let Some(name) = &o.name {
-            import(name, None, &mut pins, &niv).await?;
-        } else {
-            for (name, pin) in niv.iter() {
-                log::info!("Importing {}", name);
-                if let Err(err) = import(name, Some(pin), &mut pins, &niv).await {
-                    log::error!("Failed to import pin '{}'", name);
-                    log::error!("{}", err);
-                    err.chain()
-                        .skip(1)
-                        .for_each(|cause| log::error!("\t{}", cause));
-                }
-            }
-        }
-
-        self.write_pins(&pins)?;
-        log::info!("Done.");
-        Ok(())
-    }
-
-    async fn import_flake(&self, o: &ImportFlakeOpts) -> Result<()> {
-        let mut pins = self.read_pins()?;
-
-        let flake: serde_json::Value =
-            serde_json::from_reader(File::open(&o.path).context(anyhow::format_err!(
-                "Could not open flake.lock at '{}'",
-                o.path.canonicalize().unwrap_or_else(|_| o.path.clone()).display()
-            ))?)
-            .context("Nix lock file is not a valid JSON object")?;
-        log::info!(
-            "Note that all the imported entries will be updated so they won't necessarily point to the same commits as before!"
-        );
-
-        let nodes: &serde_json::Map<String, serde_json::Value> = flake
-            .get("nodes")
-            .context("flake.lock missing key `nodes`")?
-            .as_object()
-            .context("`nodes` key does not contain an object")?;
-
-        let root_name = flake
-            .get("root")
-            .context("missing `root` key")?
-            .as_str()
-            .context("`root` key of flake lockfile is not a string")?;
-        let root = nodes
-            .get(root_name)
-            .context("flake.lock missing key `root`")?
-            .get("inputs")
-            .context("`root` key missing `inputs` key")?
-            .as_object()
-            .context("`root` key is not an object")?;
-
-        let inputs: BTreeMap<String, String> = root
-            .into_iter()
-            .map(|(key, value)| Some((key.to_string(), value.as_str()?.to_string())))
-            .collect::<Option<_>>()
-            .context(format!(
-                "root flake input `{root_name}` had unexpected format and could not be read"
-            ))?;
-
-        async fn import(
-            name: &str,
-            npins: &mut NixPins,
-            nodes: &serde_json::Map<String, serde_json::Value>,
-        ) -> Result<()> {
-            let pin = nodes
-                .get(name)
-                .with_context(|| anyhow::format_err!("Pin '{name}' not found in flake.lock"))?;
-            anyhow::ensure!(
-                !npins.pins.contains_key(name),
-                "Pin '{}' exists in both files, this is a collision. Please delete the entry in one of the files.",
-                name
-            );
-
-            let pin: import::FlakePin = serde_json::from_value(pin.clone())
-                .context("Pin is either invalid, or we don't support it")?;
-
-            if pin.is_indirect() {
-                log::info!("skipping indirect input {}", name);
-                return Ok(());
-            }
-
-            let mut pin: Pin = pin
-                .try_to_pin()
-                .await
-                .context("Could not convert pin to npins format")?;
-
-            pin.update().await?;
-            pin.fetch().await.context("Failed to update the pin")?;
-            npins.pins.insert(name.to_string(), pin);
-
-            Ok(())
-        }
-
-        if let Some(name) = &o.name {
-            import(
-                inputs
-                    .get(name)
-                    .context(format!("flake input {name} not found"))?,
-                &mut pins,
-                nodes,
-            )
-            .await
-            .with_context(|| format!("Importing flake input {name}"))?;
-        } else {
-            for (name, input_name) in inputs.iter() {
-                log::info!("Importing {}", name);
-                if let Err(err) = import(input_name, &mut pins, nodes).await {
-                    log::error!("Failed to import pin '{}'", name);
-                    log::error!("{}", err);
-                    err.chain()
-                        .skip(1)
-                        .for_each(|cause| log::error!("\t{}", cause));
-                }
-            }
-        }
-
-        self.write_pins(&pins)?;
-        log::info!("Done.");
-        Ok(())
-    }
-
-    async fn import_lon(&self, o: &ImportLonOpts) -> Result<()> {
-        let mut pins = self.read_pins()?;
-
-        let lon: BTreeMap<String, serde_json::Value> =
-            serde_json::from_reader(File::open(&o.path).context(anyhow::format_err!(
-                "Could not open lon.lock at '{}'",
-                o.path.canonicalize().unwrap_or_else(|_| o.path.clone()).display()
-            ))?)
-            .context("Lon file is not a valid JSON dict")?;
-        /* Finally a well-versioned format! (though unclear to me why the
-         * version is a string …) */
-        let version = lon
-            .get("version")
-            .context("Lockfile must contain a 'version' key")?;
-        anyhow::ensure!(
-            version.as_str() == Some("1"),
-            "Only lon lockfile version \"1\" is supported; found {}",
-            version,
-        );
-        let sources: BTreeMap<String, serde_json::Value> = serde_json::from_value(
-            lon.get("sources")
-                .context("Lockfile must contain a 'sources' key")?
-                .clone(),
-        )
-        .context("'sources' key is not a valid JSON dict")?;
-
-        pub async fn import(
-            name: &str,
-            pin: Option<&serde_json::Value>,
-            npins: &mut NixPins,
-            sources: &BTreeMap<String, serde_json::Value>,
-        ) -> anyhow::Result<()> {
-            let pin = pin
-                .or_else(|| sources.get(name))
-                .with_context(|| anyhow::format_err!("Pin '{name}' not found in lon.lock"))?;
-            anyhow::ensure!(
-                !npins.pins.contains_key(name),
-                "Pin '{}' exists in both files, this is a collision. Please delete the entry in one of the files.",
-                name
-            );
-
-            let pin: import::LonPin = serde_json::from_value(pin.clone())
-                .context("Pin is either invalid, or we don't support it")?;
-            let mut pin: Pin = pin
-                .try_into()
-                .context("Could not convert pin to npins format")?;
-            let diff = pin.fetch().await.context("Failed to update the pin")?;
-            if !diff.is_empty() {
-                log::warn!("Imported pin was modified by the import!");
-                write_diff(&mut std::io::stderr(), name, &diff);
-            }
-            npins.pins.insert(name.to_string(), pin);
-
-            Ok(())
-        }
-
-        if let Some(name) = &o.name {
-            import(name, None, &mut pins, &sources).await?;
-        } else {
-            for (name, pin) in sources.iter() {
-                log::info!("Importing {}", name);
-                if let Err(err) = import(name, Some(pin), &mut pins, &sources).await {
-                    log::error!("Failed to import pin '{}'", name);
-                    log::error!("{}", err);
-                    err.chain()
-                        .skip(1)
-                        .for_each(|cause| log::error!("\t{}", cause));
-                }
-            }
-        }
-
-        self.write_pins(&pins)?;
-        log::info!("Done.");
-        Ok(())
-    }
 
     async fn get_path(&self, o: &GetPathOpts) -> Result<()> {
         /* Although redundant, we still parse the lock file here for better
@@ -1449,9 +1132,6 @@ impl Opts {
             Command::Verify(o) => start_runtime(self.verify(o))?,
             Command::Upgrade => self.upgrade()?,
             Command::Remove(r) => self.remove(r)?,
-            Command::ImportNiv(o) => start_runtime(self.import_niv(o))?,
-            Command::ImportFlake(o) => start_runtime(self.import_flake(o))?,
-            Command::ImportLon(o) => start_runtime(self.import_lon(o))?,
             Command::Freeze(o) => start_runtime(self.freeze(o))?,
             Command::Unfreeze(o) => start_runtime(self.unfreeze(o))?,
             Command::GetPath(o) => start_runtime(self.get_path(o))?,

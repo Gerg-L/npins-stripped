@@ -1,12 +1,24 @@
 //! Versioning support for the save format
 
-use anyhow::{Context, Result};
-use nix_compat::nixhash::{HashAlgo, NixHash};
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
-use std::{collections::BTreeMap, path::Path};
-
 use crate::NixPins;
+use anyhow::{
+    Context,
+    Result,
+};
+use nix_compat::nixhash::{
+    HashAlgo,
+    NixHash,
+};
+use serde::Deserialize;
+use serde_json::{
+    Map,
+    Value,
+    json,
+};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+};
 
 /// The current format version
 pub const LATEST: u64 = 8;
@@ -59,9 +71,10 @@ pub fn upgrade(mut pins_raw: Map<String, Value>, path: &Path) -> Result<Value> {
             )
         })?;
 
-    /* A generic wrapper that updates all pins individually with a provided upgrade function.
-     * This can be used in all cases where only the pin structure and not the overall file structure
-     * changes, which should actually be most cases.
+    /* A generic wrapper that updates all pins individually with a provided
+     * upgrade function. This can be used in all cases where only the pin
+     * structure and not the overall file structure changes, which should
+     * actually be most cases.
      */
     fn generic_upgrader(
         pins_raw: &mut Map<String, Value>,
@@ -85,10 +98,11 @@ pub fn upgrade(mut pins_raw: Map<String, Value>, path: &Path) -> Result<Value> {
         Ok(())
     }
 
-    /* Registry for version upgrade closures. Every uprade is registered for a version and will
-     * modify `pins_raw` to be of its following version.
-     * Most version upgrades are handled by serde default fields and don't need any special treatment.
-     * They are omitted here; Only non-trivial upgrades should be inserted.
+    /* Registry for version upgrade closures. Every uprade is registered for
+     * a version and will modify `pins_raw` to be of its following version.
+     * Most version upgrades are handled by serde default fields and don't
+     * need any special treatment. They are omitted here; Only non-trivial
+     * upgrades should be inserted.
      */
     type Upgrader<'a> = Box<dyn Fn(&mut Map<String, Value>) -> Result<()> + 'a>;
     let version_upgraders: BTreeMap<u64, Upgrader> = [
@@ -176,8 +190,9 @@ macro_rules! rename {
     }}
 }
 
-/* v0→v1. This upgrade changes the structure of git pins from a Git/GitHub/GitHubRelease split
- * to a Git/GitRelease split where both kinds of pin can handle all types of repositories (GitHub or not)
+/* v0→v1. This upgrade changes the structure of git pins from a
+ * Git/GitHub/GitHubRelease split to a Git/GitRelease split where both kinds
+ * of pin can handle all types of repositories (GitHub or not)
  * via the `Repository` struct.
  */
 fn upgrade_v0_pin(name: &str, raw_pin: &mut Map<String, Value>) -> Result<()> {
@@ -254,7 +269,8 @@ fn upgrade_v0_pin(name: &str, raw_pin: &mut Map<String, Value>) -> Result<()> {
             );
             rename!(raw_pin, "release_name" => "version");
 
-            /* Remove those fields because we'd need to additionally provide a "revision", which we can't. */
+            /* Remove those fields because we'd need to additionally provide
+             * a "revision", which we can't. */
             raw_pin.remove("tarball_url");
             raw_pin.remove("hash");
         }
@@ -276,8 +292,8 @@ fn upgrade_v0_pin(name: &str, raw_pin: &mut Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
-/* v5→v6. This upgrade changes the hashes of git and git-release pins to use SRI hashes instead of
- * raw sha256 hashes.
+/* v5→v6. This upgrade changes the hashes of git and git-release pins to use
+ * SRI hashes instead of raw sha256 hashes.
  */
 fn upgrade_v5_pin(name: &str, raw_pin: &mut Map<String, Value>) -> Result<()> {
     log::debug!("Updating {} to v6", name);
@@ -295,9 +311,11 @@ fn upgrade_v5_pin(name: &str, raw_pin: &mut Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
-/* v7→v8. This upgrade splits Tarball pins into two types of generic url pins:
+/* v7→v8. This upgrade splits Tarball pins into two types of generic url
+ * pins:
  * - `Tarball { url }` → `UrlPin { url, unpack: true }`
- * - `Tarball { url, locked_url }` → `MutableUrlPin { update_url: url, url: locked_url, unpack: true }`
+ * - `Tarball { url, locked_url }` → `MutableUrlPin { update_url: url, url:
+ *   locked_url, unpack: true }`
  */
 fn upgrade_v7_pin(name: &str, raw_pin: &mut Map<String, Value>) -> Result<()> {
     log::debug!("Updating {} to v8", name);
@@ -344,7 +362,13 @@ fn upgrade_v7_pin(name: &str, raw_pin: &mut Map<String, Value>) -> Result<()> {
 mod test {
     use super::*;
     use crate::{
-        Frozen, GenericHash, GenericUrlHashes, GenericVersion, Pin, channel, git, pypi, urlpin,
+        Frozen,
+        GenericHash,
+        GenericUrlHashes,
+        GenericVersion,
+        Pin,
+        git,
+        urlpin,
     };
 
     macro_rules! btreemap {
@@ -387,13 +411,6 @@ mod test {
                     "revision": "5c37ad87222cfc1ec36d6cd1364514a9efc2f7f2",
                     "hash": "1r74afnalgcbpv7b9sbdfbnx1kfj0kp1yfa60bbbv27n36vqdhbb"
                 },
-                "streamlit": {
-                    "type": "PyPi",
-                    "name": "streamlit",
-                    "version": "1.3.1",
-                    "hash": "adec7935c9cf774b9115b2456cf2f48c4f49b9f67159a97db0fe228357c1afdf",
-                    "url": "https://files.pythonhosted.org/packages/c3/9d/ac871992617220442832af12c3808716f4349ab05ff939d695fe8b542f00/streamlit-1.3.1.tar.gz"
-                },
                 "youtube-dl": {
                     "type": "GitHubRelease",
                     "repository": "youtube-dl",
@@ -427,12 +444,6 @@ mod test {
                         input: git::GitPin::new(git::Repository::github("nixos", "nixpkgs"), "nixpkgs-unstable".into(), false),
                         version: Some(git::GitRevision::new("5c37ad87222cfc1ec36d6cd1364514a9efc2f7f2".into()).unwrap()),
                         hashes: Some(git::OptionalUrlHashes { url: Some("https://github.com/nixos/nixpkgs/archive/5c37ad87222cfc1ec36d6cd1364514a9efc2f7f2.tar.gz".parse().unwrap()), hash: NixHash::from_sri("sha256-a8GGtxn2iL3WAkY5H+4E0s3Q7XJt6bTOvos9qqxT5OQ=").unwrap() }),
-                        frozen: Frozen::default(),
-                    },
-                    "streamlit".into() => Pin::PyPi {
-                        input: pypi::Pin { name: "streamlit".into(), version_upper_bound: None },
-                        version: Some(GenericVersion { version: "1.3.1".into() }),
-                        hashes: Some(GenericUrlHashes { url: "https://files.pythonhosted.org/packages/c3/9d/ac871992617220442832af12c3808716f4349ab05ff939d695fe8b542f00/streamlit-1.3.1.tar.gz".parse().unwrap(), hash: NixHash::from_sri("sha256-rex5NcnPd0uRFbJFbPL0jE9JufZxWal9sP4ig1fBr98=").unwrap() } ),
                         frozen: Frozen::default(),
                     },
                     "youtube-dl".into() => Pin::GitRelease {
@@ -511,16 +522,6 @@ mod test {
                         }),
                         frozen: Frozen::default(),
                     },
-                    "nixpkgs".into() => Pin::Channel {
-                        input: channel::Pin { name: "nixpkgs-unstable".into(), artifact: channel::NIXPKGS_ARTIFACT.into() },
-                        version: Some(channel::ChannelVersion {
-                            url: "https://releases.nixos.org/nixpkgs/nixpkgs-24.05pre1234.abcdef/nixexprs.tar.xz".parse().unwrap(),
-                        }),
-                        hashes: Some(channel::ChannelHash {
-                            hash: NixHash::from_sri("sha256-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=").unwrap()
-                        }),
-                        frozen: Frozen::default(),
-                    }
                 ],
             }
         );

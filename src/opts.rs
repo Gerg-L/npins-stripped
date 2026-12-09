@@ -2,7 +2,6 @@ use clap::{Parser, Subcommand, ValueEnum, ValueHint};
 use std::path::PathBuf;
 use url::Url;
 
-use crate::channel;
 
 /// How to handle updates
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -13,20 +12,6 @@ pub enum UpdateStrategy {
     HashesOnly,
     /// Fetch latest version, always update hashes
     Full,
-}
-
-#[derive(Debug, Parser)]
-pub struct ChannelAddOpts {
-    pub channel_name: String,
-    /// Select a specific artifact from the channel, defaults to Nixpkgs if omitted.
-    ///
-    /// Find valid artifact names on <https://nixos.org/download/> or `nix-shell -p awscli2 --run 'aws s3 ls nix-channels/$CHANNEL'` (unfortunately requires an AWS account).
-    /// Common values: `latest-nixos-graphical-x86_64-linux.iso`, `latest-nixos-minimal-aarch64-linux.iso`
-    ///
-    ///
-    /* ↑ these two lines are intentionally left blank (for better help formatting) */
-    #[clap(default_value = channel::NIXPKGS_ARTIFACT)]
-    pub artifact: String,
 }
 
 #[derive(Debug, Parser)]
@@ -146,31 +131,6 @@ pub struct GitAddOpts {
     pub more: GenericGitAddOpts,
 }
 
-#[derive(Debug, Parser)]
-pub struct PyPiAddOpts {
-    /// Name of the package at PyPi.org
-    #[arg(value_hint = ValueHint::Other)]
-    pub package_name: String,
-
-    /// Use a specific release instead of the latest.
-    #[arg(long, value_name = "version", value_hint = ValueHint::Other)]
-    pub at: Option<String>,
-
-    /// Bound the version resolution. For example, setting this to "2" will
-    /// restrict updates to 1.X versions. Conflicts with the --branch option.
-    #[arg(long = "upper-bound", value_name = "version", conflicts_with = "at", value_hint = ValueHint::Other)]
-    pub version_upper_bound: Option<String>,
-}
-
-#[derive(Debug, Parser)]
-pub struct ContainerAddOpts {
-    #[arg(value_hint = ValueHint::Other)]
-    pub image_name: String,
-    #[arg(value_hint = ValueHint::Other)]
-    pub image_tag: String,
-    #[arg(long, value_hint = ValueHint::Other)]
-    pub arch: Option<String>,
-}
 
 // Same as `UrlAddOpts` below, but different struct to have different doc comments
 // (the CLI parser uses them to generate the argument descriptions)
@@ -194,9 +154,6 @@ pub struct UrlAddOpts {
 
 #[derive(Debug, Subcommand)]
 pub enum AddCommands {
-    /// Track a Nix channel
-    #[command(name = "channel")]
-    Channel(ChannelAddOpts),
     /// Track a GitHub repository
     #[command(name = "github")]
     GitHub(GitHubAddOpts),
@@ -209,12 +166,6 @@ pub enum AddCommands {
     /// Track a git repository
     #[command(name = "git")]
     Git(GitAddOpts),
-    /// Track a package on PyPi
-    #[command(name = "pypi")]
-    PyPi(PyPiAddOpts),
-    /// Track an OCI container
-    #[command(name = "container")]
-    Container(ContainerAddOpts),
     /// Track a tarball
     ///
     /// This can be either a static URL that never changes its contents or a
@@ -371,17 +322,7 @@ pub enum Command {
 
     /// Removes one pin entry.
     Remove(RemoveOpts),
-
-    /// Try to import entries from Niv
-    ImportNiv(ImportNivOpts),
-
-    /// Try to import entries from flake.lock
-    ImportFlake(ImportFlakeOpts),
-
-    /// Try to import entries from lon.lock
-    ImportLon(ImportLonOpts),
-
-    /// Freezes a pin entry, preventing it from being changed during an update
+   /// Freezes a pin entry, preventing it from being changed during an update
     Freeze(FreezeOpts),
 
     /// Thaws a pin entry, allowing it to be changed during an update like a normal pin
