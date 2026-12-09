@@ -45,7 +45,7 @@ impl TryFrom<NivPin> for Pin {
                 None => {
                     git::GitPin::new(git::Repository::git(niv.repo.parse()?), niv.branch, false)
                         .into()
-                },
+                }
                 Some(owner) => git::GitPin::new(
                     git::Repository::github(&owner, &niv.repo),
                     niv.branch,
@@ -63,7 +63,7 @@ impl TryFrom<NivPin> for Pin {
                     unpack: niv.r#type == "tarball",
                 }
                 .into()
-            },
+            }
         })
     }
 }

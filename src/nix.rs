@@ -1,8 +1,15 @@
-use anyhow::{Context, Result};
+use crate::{
+    DEFAULT_NIX,
+    check_git_url,
+    check_url,
+    format_command,
+};
+use anyhow::{
+    Context,
+    Result,
+};
 use nix_compat::nixhash::NixHash;
 use std::path::Path;
-
-use crate::{DEFAULT_NIX, check_git_url, check_url, format_command};
 
 #[allow(unused)]
 pub struct PrefetchInfo {
@@ -23,7 +30,8 @@ pub async fn nix_prefetch_url(url: impl AsRef<str>, unpack: bool) -> Result<NixH
         }
         command
             .arg("--name")
-            .arg("source") // use the same symbolic store path name as `builtins.fetchTarball` to avoid downloading the source twice
+            .arg("source") // use the same symbolic store path name as `builtins.fetchTarball` to avoid downloading
+            // the source twice
             .arg("--type")
             .arg("sha256")
             .arg(url);
@@ -189,10 +197,11 @@ pub async fn nix_prefetch_docker(
         .context("Failed to deserialize nix-prefetch-git JSON response.")
 }
 
-/// Query the digest of a container image from its registry, without downloading the image.
+/// Query the digest of a container image from its registry, without downloading
+/// the image.
 ///
-/// This was extracted from `nix-prefetch-docker`, which calls skopeo internally as well
-/// https://github.com/NixOS/nixpkgs/blob/master/pkgs/build-support/docker/nix-prefetch-docker#L34-L41
+/// This was extracted from `nix-prefetch-docker`, which calls skopeo internally
+/// as well https://github.com/NixOS/nixpkgs/blob/master/pkgs/build-support/docker/nix-prefetch-docker#L34-L41
 pub async fn container_image_digest(
     image_name: impl AsRef<str>,
     image_tag: impl AsRef<str>,
@@ -248,15 +257,18 @@ pub async fn nix_eval_pin(lockfile_path: &Path, pin: &str) -> Result<std::path::
         .context("Lockfile path must be UTF-8")?;
 
     /* This is the Nix code we evaluate.
-     * It is effectively `'{pin, path}: ((import default.nix) { input = builtins.toPath path; }) .${pin}.outPath'`,
-     * except that the default.nix is inlined instead of imported (we have the code baked into the binary).
+     * It is effectively `'{pin, path}: ((import default.nix) { input =
+     * builtins.toPath path; }) .${pin}.outPath'`, except that the
+     * default.nix is inlined instead of imported (we have the code baked
+     * into the binary).
      *
-     * The pin's name may contain special characters etc., so instead of splicing it in here with `format!` we
-     * do a little dance with a function declaration that we'll then call with `--argstr`. That saves us from
-     * one round-trip of a string value into Nix syntax and back.
+     * The pin's name may contain special characters etc., so instead of
+     * splicing it in here with `format!` we do a little dance with a
+     * function declaration that we'll then call with `--argstr`. That saves
+     * us from one round-trip of a string value into Nix syntax and back.
      *
-     * Same with the path, but this also means that we are passing the path in as string, so need to convert it
-     * back to a path again.
+     * Same with the path, but this also means that we are passing the path
+     * in as string, so need to convert it back to a path again.
      */
     let nix_eval_code =
         format!("{{pin, path}}: (({DEFAULT_NIX}) {{ input = /. + path; }}).${{pin}}.outPath");

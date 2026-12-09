@@ -1,23 +1,18 @@
-//! The npins library
-//!
-//! Currently, it pretty much exposes the internals of the CLI 1:1, but in the future
-//! this is supposed to evolve into a more standalone library.
-
 use anyhow::Context;
-use diff::{Diff, OptionExt};
+pub mod diff;
+pub mod versions;
 use nix_compat::nixhash::NixHash;
+mod pins;
+
+pub mod nix;
+pub use pins::*;
 use reqwest::IntoUrl;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use std::collections::BTreeMap;
 use url::Url;
-
-pub mod pins;
-pub use pins::*;
-
-pub mod diff;
-pub mod import;
-pub mod nix;
-pub mod versions;
 
 pub const DEFAULT_NIX: &str = include_str!("default.nix");
 
@@ -52,12 +47,14 @@ where
 /// Issue a http GET request to an URL without actually fetching its output,
 /// as a quick sanity check for its validity.
 /// This is meant as a check on the unhappy path to improve error messages:
-/// If `git ls-remote` or `nix-prefetch` fails for some reason and the URL already fails this simple
-/// HTTP check, we can ignore the error message from these tools and replace it with our own.
+/// If `git ls-remote` or `nix-prefetch` fails for some reason and the URL
+/// already fails this simple HTTP check, we can ignore the error message from
+/// these tools and replace it with our own.
 ///
 /// If `result` is `Ok`, it is passed on unchanged and nothing is done.
-/// If `result` is `Err`, the check will be executed and the error replaced in case of failure.
-async fn check_url<T>(result: anyhow::Result<T>, url: &str) -> anyhow::Result<T> {
+/// If `result` is `Err`, the check will be executed and the error replaced in
+/// case of failure.
+pub async fn check_url<T>(result: anyhow::Result<T>, url: &str) -> anyhow::Result<T> {
     if result.is_ok() {
         return result;
     }
@@ -68,10 +65,11 @@ async fn check_url<T>(result: anyhow::Result<T>, url: &str) -> anyhow::Result<T>
     }
 
     log::debug!("Checking {url}");
-    /* Note that *in theory* we should be able to use a HEAD request instead of GET, however
-     * several HTTP servers don't comply with that so we have to GET and then throw away the content instead.
-     * Some return 405 Method Not Allowed which would be fine, however GitLab for example simply returns
-     * 403 Forbidden on HEAD for an URL that is 200 on GET.
+    /* Note that *in theory* we should be able to use a HEAD request instead
+     * of GET, however several HTTP servers don't comply with that so we have
+     * to GET and then throw away the content instead. Some return 405 Method
+     * Not Allowed which would be fine, however GitLab for example simply
+     * returns 403 Forbidden on HEAD for an URL that is 200 on GET.
      */
     let Err(response_error) = build_client()?.get(url).send().await?.error_for_status() else {
         return result;
@@ -79,12 +77,10 @@ async fn check_url<T>(result: anyhow::Result<T>, url: &str) -> anyhow::Result<T>
 
     result.context(response_error)
 }
-
-/// The git url to a repo has no defined endpoint in the protocol, and thus
 /// may not be routed by all web servers. However, $GIT_REMOTE/info/refs is
 /// a valid endpoint that MUST be implemented by all git servers.
 /// https://git-scm.com/docs/http-protocol
-async fn check_git_url<T>(result: anyhow::Result<T>, git_url: &str) -> anyhow::Result<T> {
+pub async fn check_git_url<T>(result: anyhow::Result<T>, git_url: &str) -> anyhow::Result<T> {
     check_url(
         result,
         &format!("{git_url}/info/refs?service=git-upload-pack"),
@@ -94,10 +90,11 @@ async fn check_git_url<T>(result: anyhow::Result<T>, git_url: &str) -> anyhow::R
 
 /// The main trait implemented by all pins
 ///
-/// It comes with two associated types, `Version` and `Hashes`. Together, each of these types
-/// must satisfy the following invariants:
+/// It comes with two associated types, `Version` and `Hashes`. Together, each
+/// of these types must satisfy the following invariants:
 /// - They serialize to a map/dictionary/object, however you want to call it
-/// - **The serialized dictionaries of all are disjoint** (unchecked invariant at the moment)
+/// - **The serialized dictionaries of all are disjoint** (unchecked invariant
+///   at the moment)
 #[async_trait::async_trait]
 pub trait Updatable:
     Serialize
@@ -111,10 +108,11 @@ pub trait Updatable:
 {
     /// Version information, produced by the [`update`](Self::update) method.
     ///
-    /// It should contain information that charactarizes a version, e.g. the release version.
-    /// A user should be able to manually specify it, if they want to pin a specific version.
-    /// Each version should map to the same set of hashes over time, and violations of this
-    /// should only be caused by upstream errors.
+    /// It should contain information that charactarizes a version, e.g. the
+    /// release version. A user should be able to manually specify it, if they
+    /// want to pin a specific version. Each version should map to the same set
+    /// of hashes over time, and violations of this should only be caused by
+    /// upstream errors.
     type Version: diff::Diff
         + Serialize
         + Deserialize<'static>
@@ -125,7 +123,8 @@ pub trait Updatable:
 
     /// The pinned hashes for a given version, produced by the [`fetch`](Self::fetch) method.
     ///
-    /// It may contain multiple different hashes, or download URLs that go with them.
+    /// It may contain multiple different hashes, or download URLs that go with
+    /// them.
     type Hashes: diff::Diff
         + Serialize
         + Deserialize<'static>
@@ -136,7 +135,8 @@ pub trait Updatable:
 
     /// Fetch the latest applicable commit data
     ///
-    /// The old version may be passed to help guarantee monotonicity of the versions.
+    /// The old version may be passed to help guarantee monotonicity of the
+    /// versions.
     async fn update(&self, old: Option<&Self::Version>) -> anyhow::Result<Self::Version>;
 
     /// Fetch hashes for a given version
@@ -152,7 +152,8 @@ pub struct NixPins {
 }
 
 impl NixPins {
-    /// Create a new `NixPins` with a pin `nixpkgs` pointing to the `nixos-unstable` channel
+    /// Create a new `NixPins` with a pin `nixpkgs` pointing to the
+    /// `nixos-unstable` channel
     pub fn new_with_nixpkgs() -> Self {
         let mut pins = BTreeMap::new();
         pins.insert(
@@ -253,16 +254,16 @@ fn elide_to_first_line(input_string: &str) -> String {
         // Multi-line
         Some(_) => {
             format!("{}…", value)
-        },
+        }
     }
 }
 
 /// Formats a command in a shell-safe manner.
 ///
 /// NOTE: Multi-line components will be elided to their first line!
-pub(crate) fn format_command(tokio_cmd: &tokio::process::Command) -> anyhow::Result<String> {
-    // `tokio::process`'s `Command` doesn't allow introspecting, so let's ignore that
-    // and use it as a `std::process::Command`.
+pub fn format_command(tokio_cmd: &tokio::process::Command) -> anyhow::Result<String> {
+    // `tokio::process`'s `Command` doesn't allow introspecting, so let's ignore
+    // that and use it as a `std::process::Command`.
     let cmd = tokio_cmd.as_std();
 
     let mut command_parts: Vec<String> = Vec::new();
@@ -281,8 +282,9 @@ pub(crate) fn format_command(tokio_cmd: &tokio::process::Command) -> anyhow::Res
                 // Escape the value only.
                 let value = shlex::try_quote(&value).unwrap_or("(invalid)".into());
 
-                // The escaping would produce 'NAME=VA LUE', which will not produce a strings that can
-                // be used for passing an environment variables to a command.
+                // The escaping would produce 'NAME=VA LUE', which will not
+                // produce a strings that can be used for passing an environment
+                // variables to a command.
                 let name = name.to_str().unwrap_or("(unknown)");
 
                 format!("{}={}", name, value)

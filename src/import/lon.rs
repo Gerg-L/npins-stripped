@@ -60,7 +60,7 @@ impl TryFrom<Source> for Pin {
                         frozen: Frozen(lon.frozen),
                     },
                 }
-            },
+            }
         })
     }
 }

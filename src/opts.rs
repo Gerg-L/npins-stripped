@@ -1,7 +1,8 @@
 use clap::{Parser, Subcommand, ValueEnum, ValueHint};
-use libnpins::channel;
 use std::path::PathBuf;
 use url::Url;
+
+use crate::channel;
 
 /// How to handle updates
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]

@@ -232,7 +232,7 @@ impl Repository {
                     owner.to_string(),
                     repo.strip_suffix(".git").unwrap_or(repo).to_string(),
                 ))
-            },
+            }
             _ => None,
         }
     }
@@ -259,7 +259,7 @@ impl Repository {
                     owner.to_string(),
                     repo.strip_suffix(".git").unwrap_or(repo).to_string(),
                 ))
-            },
+            }
             _ => None,
         }
     }
@@ -297,7 +297,7 @@ impl Repository {
             Repository::Git { url } => url.clone(),
             Repository::GitHub { owner, repo } => {
                 format!("{}/{}/{}.git", get_github_url(), owner, repo).parse()?
-            },
+            }
             Repository::Forgejo {
                 server,
                 owner,
@@ -306,7 +306,7 @@ impl Repository {
                 let mut server = server.clone();
                 server.set_path(&format!("/{owner}/{repo}.git"));
                 server
-            },
+            }
             Repository::GitLab {
                 repo_path,
                 server,
@@ -321,7 +321,7 @@ impl Repository {
                     server.set_password(Some(&token)).ok();
                 }
                 server.join(&format!("{}.git", repo_path))?
-            },
+            }
         })
     }
 
@@ -347,7 +347,7 @@ impl Repository {
                 let mut server = server.clone();
                 server.set_path(&format!("/{owner}/{repo}/archive/{revision}.tar.gz"));
                 Some(server)
-            },
+            }
             Repository::GitLab {
                 repo_path,
                 server,
@@ -372,7 +372,7 @@ impl Repository {
                     url.set_query(Some(&format!("private_token={}", token)));
                 }
                 Some(url)
-            },
+            }
         })
     }
 
@@ -396,7 +396,7 @@ impl Repository {
                 repo,
             } => {
                 Some(format!("{server}api/v1/repos/{owner}/{repo}/archive/{tag}.tar.gz",).parse()?)
-            },
+            }
             Repository::GitLab {
                 repo_path,
                 server,
@@ -421,7 +421,7 @@ impl Repository {
                     url.set_query(Some(&format!("private_token={}", token)));
                 }
                 Some(url)
-            },
+            }
         })
     }
 }
@@ -489,7 +489,7 @@ impl Updatable for GitPin {
                 None => {
                     nix::nix_prefetch_git(&self.repository.git_url()?, &version.revision, false)
                         .await?
-                },
+                }
             };
 
             Ok(OptionalUrlHashes { url, hash })
@@ -610,7 +610,7 @@ impl Updatable for GitReleasePin {
                     Some(v) => v.into(),
                 };
                 Some(GenericVersion { version })
-            },
+            }
             (None, _) => None,
         };
 
@@ -625,13 +625,13 @@ impl Updatable for GitReleasePin {
                         latest >= old_version,
                         "Failed to ensure version monotonicity, latest found version is {latest} but current is {old_version}"
                     );
-                },
+                }
                 Err(_) => {
                     log::warn!(
                         "Old version ({}) failed to parse as SemVer, cannot ensure monotonicity",
                         old.version
                     );
-                },
+                }
             }
         }
 

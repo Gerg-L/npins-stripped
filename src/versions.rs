@@ -232,7 +232,7 @@ fn upgrade_v0_pin(name: &str, raw_pin: &mut Map<String, Value>) -> Result<()> {
                     )),
                 );
             }
-        },
+        }
         OldPin::GitHubRelease {
             owner, repository, ..
         } => {
@@ -257,7 +257,7 @@ fn upgrade_v0_pin(name: &str, raw_pin: &mut Map<String, Value>) -> Result<()> {
             /* Remove those fields because we'd need to additionally provide a "revision", which we can't. */
             raw_pin.remove("tarball_url");
             raw_pin.remove("hash");
-        },
+        }
         OldPin::Git { repository_url, .. } => {
             raw_pin.remove("repository_url");
             raw_pin.insert(
@@ -267,9 +267,9 @@ fn upgrade_v0_pin(name: &str, raw_pin: &mut Map<String, Value>) -> Result<()> {
                     "url": repository_url,
                 }),
             );
-        },
+        }
         /* Do nothing here */
-        OldPin::PyPi { .. } => {},
+        OldPin::PyPi { .. } => {}
         OldPin::Invalid => anyhow::bail!("Unknown pin type {}", raw_pin["type"]),
     }
 
@@ -326,7 +326,7 @@ fn upgrade_v7_pin(name: &str, raw_pin: &mut Map<String, Value>) -> Result<()> {
         } => {
             raw_pin.insert("type".into(), json!("Url"));
             raw_pin.insert("unpack".into(), json!(true));
-        },
+        }
         OldPin::Tarball {
             url: _,
             locked_url: Some(_),
@@ -334,7 +334,7 @@ fn upgrade_v7_pin(name: &str, raw_pin: &mut Map<String, Value>) -> Result<()> {
             raw_pin.insert("type".into(), json!("MutableUrl"));
             raw_pin.insert("unpack".into(), json!(true));
             rename!(raw_pin, "url" => "update_url", "locked_url" => "url");
-        },
+        }
     };
 
     Ok(())

@@ -1,30 +1,437 @@
 //! The main CLI application
+pub mod diff;
+pub mod import;
+pub mod nix;
+pub mod opts;
+pub mod pins;
+pub mod versions;
 
-use anyhow::{Context, Result};
+use crate::{
+    diff::DiffEntry,
+    opts::{
+        AddCommands,
+        AddOpts,
+        ChannelAddOpts,
+        Command,
+        ContainerAddOpts,
+        ForgejoAddOpts,
+        FreezeOpts,
+        GenericGitAddOpts,
+        GetPathOpts,
+        GitAddOpts,
+        GitForgeOpts,
+        GitHubAddOpts,
+        GitLabAddOpts,
+        ImportFlakeOpts,
+        ImportLonOpts,
+        ImportNivOpts,
+        InitOpts,
+        Opts,
+        PyPiAddOpts,
+        RemoveOpts,
+        ShowOpts,
+        TarballAddOpts,
+        UpdateOpts,
+        UpdateStrategy,
+        UrlAddOpts,
+        VerifyOpts,
+    },
+};
+use anyhow::{
+    Context,
+    Result,
+};
 use clap::Parser;
 use crossterm::{
     QueueableCommand,
     cursor::MoveToPreviousLine,
-    style::{Print, Stylize},
-    terminal::{Clear, ClearType},
+    style::{
+        Print,
+        Stylize,
+    },
+    terminal::{
+        Clear,
+        ClearType,
+    },
 };
 use futures_util::{
     TryStreamExt,
-    stream::{self, StreamExt},
+    stream::{
+        self,
+        StreamExt,
+    },
+};
+use nix_compat::nixhash::NixHash;
+pub use pins::*;
+use reqwest::IntoUrl;
+use serde::{
+    Deserialize,
+    Serialize,
 };
 use std::{
-    cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    cell::{
+        Cell,
+        RefCell,
+    },
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fs::File,
     future,
-    io::{BufReader, IsTerminal, Write, stderr},
+    io::{
+        BufReader,
+        IsTerminal,
+        Write,
+        stderr,
+    },
 };
-use url::{ParseError, Url};
+use url::{
+    ParseError,
+    Url,
+};
 
-use crate::opts::*;
-use libnpins::*;
+pub const DEFAULT_NIX: &str = include_str!("default.nix");
 
-mod opts;
+/// Helper method to build you a client.
+// TODO make injectable via a configuration mechanism
+pub fn build_client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .user_agent(concat!(
+            env!("CARGO_PKG_NAME"),
+            " v",
+            env!("CARGO_PKG_VERSION")
+        ))
+        .build()
+}
+
+/// Helper method for doing various API calls
+async fn get_and_deserialize<T, U>(url: U) -> anyhow::Result<T>
+where
+    T: for<'a> Deserialize<'a> + 'static,
+    U: IntoUrl,
+{
+    let response = build_client()?
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
+    Ok(serde_json::from_str(&response)?)
+}
+
+/// Issue a http GET request to an URL without actually fetching its output,
+/// as a quick sanity check for its validity.
+/// This is meant as a check on the unhappy path to improve error messages:
+/// If `git ls-remote` or `nix-prefetch` fails for some reason and the URL
+/// already fails this simple HTTP check, we can ignore the error message from
+/// these tools and replace it with our own.
+///
+/// If `result` is `Ok`, it is passed on unchanged and nothing is done.
+/// If `result` is `Err`, the check will be executed and the error replaced in
+/// case of failure.
+pub async fn check_url<T>(result: anyhow::Result<T>, url: &str) -> anyhow::Result<T> {
+    if result.is_ok() {
+        return result;
+    }
+
+    let url: Url = url.parse()?;
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return result;
+    }
+
+    log::debug!("Checking {url}");
+    /* Note that *in theory* we should be able to use a HEAD request instead
+     * of GET, however several HTTP servers don't comply with that so we have
+     * to GET and then throw away the content instead. Some return 405 Method
+     * Not Allowed which would be fine, however GitLab for example simply
+     * returns 403 Forbidden on HEAD for an URL that is 200 on GET.
+     */
+    let Err(response_error) = build_client()?.get(url).send().await?.error_for_status() else {
+        return result;
+    };
+
+    result.context(response_error)
+}
+/// may not be routed by all web servers. However, $GIT_REMOTE/info/refs is
+/// a valid endpoint that MUST be implemented by all git servers.
+/// https://git-scm.com/docs/http-protocol
+pub async fn check_git_url<T>(result: anyhow::Result<T>, git_url: &str) -> anyhow::Result<T> {
+    check_url(
+        result,
+        &format!("{git_url}/info/refs?service=git-upload-pack"),
+    )
+    .await
+}
+
+/// The main trait implemented by all pins
+///
+/// It comes with two associated types, `Version` and `Hashes`. Together, each
+/// of these types must satisfy the following invariants:
+/// - They serialize to a map/dictionary/object, however you want to call it
+/// - **The serialized dictionaries of all are disjoint** (unchecked invariant
+///   at the moment)
+#[async_trait::async_trait]
+pub trait Updatable:
+    Serialize
+    + Deserialize<'static>
+    + std::fmt::Debug
+    + Clone
+    + PartialEq
+    + Eq
+    + std::hash::Hash
+    + diff::Diff
+{
+    /// Version information, produced by the [`update`](Self::update) method.
+    ///
+    /// It should contain information that charactarizes a version, e.g. the
+    /// release version. A user should be able to manually specify it, if they
+    /// want to pin a specific version. Each version should map to the same set
+    /// of hashes over time, and violations of this should only be caused by
+    /// upstream errors.
+    type Version: diff::Diff
+        + Serialize
+        + Deserialize<'static>
+        + std::fmt::Debug
+        + Clone
+        + PartialEq
+        + Eq;
+
+    /// The pinned hashes for a given version, produced by the [`fetch`](Self::fetch) method.
+    ///
+    /// It may contain multiple different hashes, or download URLs that go with
+    /// them.
+    type Hashes: diff::Diff
+        + Serialize
+        + Deserialize<'static>
+        + std::fmt::Debug
+        + Clone
+        + PartialEq
+        + Eq;
+
+    /// Fetch the latest applicable commit data
+    ///
+    /// The old version may be passed to help guarantee monotonicity of the
+    /// versions.
+    async fn update(&self, old: Option<&Self::Version>) -> anyhow::Result<Self::Version>;
+
+    /// Fetch hashes for a given version
+    async fn fetch(&self, version: &Self::Version) -> anyhow::Result<Self::Hashes>;
+}
+
+/// The main struct the CLI operates on
+///
+/// For serialization purposes, use the `NixPinsVersioned` wrapper instead.
+#[derive(Debug, Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
+pub struct NixPins {
+    pub pins: BTreeMap<String, Pin>,
+}
+
+impl NixPins {
+    /// Create a new `NixPins` with a pin `nixpkgs` pointing to the
+    /// `nixos-unstable` channel
+    pub fn new_with_nixpkgs() -> Self {
+        let mut pins = BTreeMap::new();
+        pins.insert(
+            "nixpkgs".to_owned(),
+            channel::Pin::new("nixos-unstable", channel::NIXPKGS_ARTIFACT).into(),
+        );
+        Self { pins }
+    }
+
+    /// Custom manual deserialize wrapper that checks the version
+    pub fn from_json_versioned(value: serde_json::Value) -> anyhow::Result<Self> {
+        versions::from_value_versioned(value)
+    }
+
+    /// Custom manual serialize wrapper that adds a version field
+    pub fn to_value_versioned(&self) -> serde_json::Value {
+        versions::to_value_versioned(self)
+    }
+}
+
+/// Just a version string
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct GenericVersion {
+    /// Note that "version" must be seen in the context of the pin.
+    /// Without that context, it shall be treated as opaque string.
+    pub version: String,
+}
+
+impl diff::Diff for GenericVersion {
+    fn properties(&self) -> Vec<(String, String)> {
+        vec![("version".into(), self.version.clone())]
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct GenericHash {
+    pub hash: NixHash,
+}
+
+impl diff::Diff for GenericHash {
+    fn properties(&self) -> Vec<(String, String)> {
+        vec![("hash".into(), self.hash.to_string())]
+    }
+}
+
+/// The Frozen field in a Pin
+#[derive(Debug, Default, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct Frozen(pub bool);
+
+impl Frozen {
+    fn freeze(&mut self) {
+        self.0 = true;
+    }
+
+    fn unfreeze(&mut self) {
+        self.0 = false;
+    }
+
+    fn is_frozen(&self) -> bool {
+        self.0
+    }
+
+    fn is_default(&self) -> bool {
+        self == &Frozen::default()
+    }
+}
+
+impl diff::Diff for Frozen {
+    fn properties(&self) -> Vec<(String, String)> {
+        vec![("frozen".into(), self.0.to_string())]
+    }
+}
+
+/// An URL and its hash
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+pub struct GenericUrlHashes {
+    pub url: url::Url,
+    pub hash: NixHash,
+}
+
+impl diff::Diff for GenericUrlHashes {
+    fn properties(&self) -> Vec<(String, String)> {
+        vec![
+            ("url".into(), self.url.to_string()),
+            ("hash".into(), self.hash.to_string()),
+        ]
+    }
+}
+
+fn elide_to_first_line(input_string: &str) -> String {
+    let mut lines = input_string.lines();
+    let value = lines.next().unwrap_or("(unknown)");
+
+    // Add the ellipsis at the end of the string if needed.
+    match lines.next() {
+        // Only one line.
+        None => value.to_string(),
+        // Multi-line
+        Some(_) => {
+            format!("{}…", value)
+        }
+    }
+}
+
+/// Formats a command in a shell-safe manner.
+///
+/// NOTE: Multi-line components will be elided to their first line!
+pub fn format_command(tokio_cmd: &tokio::process::Command) -> anyhow::Result<String> {
+    // `tokio::process`'s `Command` doesn't allow introspecting, so let's ignore
+    // that and use it as a `std::process::Command`.
+    let cmd = tokio_cmd.as_std();
+
+    let mut command_parts: Vec<String> = Vec::new();
+
+    // Format and escape environment
+    let envs: Vec<String> =
+        cmd.get_envs()
+            .map(|(name, value)| {
+                let value = elide_to_first_line(
+                value
+                .expect("Environment variable for command should have an environment variable name")
+                .to_str()
+                .unwrap_or("(unknown)")
+            );
+
+                // Escape the value only.
+                let value = shlex::try_quote(&value).unwrap_or("(invalid)".into());
+
+                // The escaping would produce 'NAME=VA LUE', which will not
+                // produce a strings that can be used for passing an environment
+                // variables to a command.
+                let name = name.to_str().unwrap_or("(unknown)");
+
+                format!("{}={}", name, value)
+            })
+            .collect();
+
+    // Add to the command
+    command_parts.extend(envs);
+
+    // Use the basename of the command.
+    let exe_name = std::path::Path::new(cmd.get_program())
+        .file_name()
+        .unwrap_or(std::ffi::OsStr::new("(unknown)"))
+        .to_str()
+        .unwrap_or("(unknown)");
+
+    command_parts.push(exe_name.into());
+
+    // Escape all args
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|s| {
+            let arg = s.to_str().unwrap_or("(unknown)");
+            shlex::try_quote(&elide_to_first_line(arg))
+                .unwrap_or("(invalid)".into())
+                .into()
+        })
+        .collect();
+
+    // Add to the command
+    command_parts.extend(args);
+
+    Ok(command_parts.join(" "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[rustfmt::skip]
+    fn test_frozen() {
+        assert!(!Frozen::default().is_frozen());
+        assert!(!{
+            let mut x = Frozen::default();
+            x.unfreeze();
+            x
+        }
+        .is_frozen());
+        assert!({
+            let mut x = Frozen::default();
+            x.freeze();
+            x
+        }
+        .is_frozen());
+        assert!(Frozen(true).is_frozen());
+        assert!({
+            let mut x = Frozen(true);
+            x.freeze();
+            x
+        }
+        .is_frozen());
+        assert!(!{
+            let mut x = Frozen(true);
+            x.unfreeze();
+            x
+        }
+        .is_frozen());
+    }
+}
 
 impl UpdateStrategy {
     /// Whether the latest version should be fetched
@@ -74,7 +481,7 @@ impl GenericGitAddOpts {
                     .map(|at| git::GitRevision::new(at.clone()))
                     .transpose()?;
                 (pin, version).into()
-            },
+            }
             None => {
                 let pin = git::GitReleasePin::new(
                     repository,
@@ -87,7 +494,7 @@ impl GenericGitAddOpts {
                     version: at.clone(),
                 });
                 (pin, version).into()
-            },
+            }
         })
     }
 }
@@ -105,7 +512,7 @@ impl ForgejoAddOpts {
         let server_url = Url::parse(&self.server).or_else(|err| match err {
             ParseError::RelativeUrlWithoutBase => {
                 Url::parse(&("https://".to_string() + self.server.as_str()))
-            },
+            }
             _ => Err(err),
         })?;
         let repository = git::Repository::forgejo(server_url, &self.owner, &self.repository);
@@ -261,7 +668,7 @@ impl AddOpts {
                 anyhow::bail!(
                     "Couldn't pick a Pin name automatically. Use --name to specify one manually"
                 )
-            },
+            }
         };
         if self.frozen {
             pin.freeze();
@@ -271,7 +678,7 @@ impl AddOpts {
     }
 }
 
-fn write_diff(writer: &mut impl Write, name: &str, diff: &[diff::DiffEntry]) {
+pub fn write_diff(writer: &mut impl Write, name: &str, diff: &[DiffEntry]) {
     if diff.is_empty() {
         writeln!(writer, "[{name}] No Changes").unwrap();
     } else {
@@ -318,7 +725,8 @@ impl Opts {
     async fn init(&self, o: &InitOpts) -> Result<()> {
         log::info!("Welcome to npins!");
 
-        // Skip the entire default.nix and convenience creating folders bit in lockfile mode
+        // Skip the entire default.nix and convenience creating folders bit in
+        // lockfile mode
         if self.lock_file.is_none() {
             let default_nix = DEFAULT_NIX;
             if !self.folder.exists() {
@@ -389,26 +797,26 @@ impl Opts {
                 for (name, pin) in pins.pins.iter() {
                     print_pin(name, pin);
                 }
-            },
+            }
             names if opts.exclude => {
                 for (name, pin) in pins.pins.iter() {
                     if !names.contains(name) {
                         print_pin(name, pin);
                     }
                 }
-            },
+            }
             names => {
                 for name in names {
                     match pins.pins.get(name) {
                         None => {
                             errors.push(name.clone());
-                        },
+                        }
                         Some(pin) => {
                             print_pin(name, pin);
-                        },
+                        }
                     }
                 }
-            },
+            }
         }
 
         anyhow::ensure!(
@@ -450,7 +858,7 @@ impl Opts {
         name: &str,
         pin: &mut Pin,
         strategy: UpdateStrategy,
-    ) -> Result<Vec<diff::DiffEntry>> {
+    ) -> Result<Vec<DiffEntry>> {
         /* Skip this for partial updates */
         let diff1 = if strategy.should_update() {
             pin.update()
@@ -460,7 +868,8 @@ impl Opts {
             vec![]
         };
 
-        /* We only need to fetch the hashes if the version changed, or if the flags indicate that we should */
+        /* We only need to fetch the hashes if the version changed, or if the
+         * flags indicate that we should */
         let diff = if !diff1.is_empty() || strategy.must_fetch() {
             let diff2 = pin
                 .fetch()
@@ -487,12 +896,12 @@ impl Opts {
             Some(p) if !opts.update_frozen && p.is_frozen() => {
                 log::warn!("Ignoring frozen pin: {name}");
                 false
-            },
+            }
             Some(_) => true,
             None => {
                 log::warn!("Specified pin does not exist: {name}");
                 false
-            },
+            }
         });
 
         let length = if opts.names.is_empty() {
@@ -580,7 +989,7 @@ impl Opts {
             None => {
                 log::warn!("Specified pin does not exist: {name}");
                 false
-            },
+            }
         });
 
         let length = if opts.names.is_empty() {
@@ -608,7 +1017,7 @@ impl Opts {
                     Err(err) => {
                         writeln!(stderr, "[{name}] Failed download").unwrap();
                         writeln!(stderr, "{err:?}").unwrap();
-                    },
+                    }
                 });
                 (name, diff_result)
             });
@@ -931,7 +1340,8 @@ impl Opts {
                 o.path.canonicalize().unwrap_or_else(|_| o.path.clone()).display()
             ))?)
             .context("Lon file is not a valid JSON dict")?;
-        /* Finally a well-versioned format! (though unclear to me why the version is a string …) */
+        /* Finally a well-versioned format! (though unclear to me why the
+         * version is a string …) */
         let version = lon
             .get("version")
             .context("Lockfile must contain a 'version' key")?;
@@ -998,7 +1408,8 @@ impl Opts {
     }
 
     async fn get_path(&self, o: &GetPathOpts) -> Result<()> {
-        /* Although redundant, we still parse the lock file here for better error messages */
+        /* Although redundant, we still parse the lock file here for better
+         * error messages */
         {
             let pins = self.read_pins()?;
             anyhow::ensure!(
@@ -1015,7 +1426,8 @@ impl Opts {
         let out_path = nix::nix_eval_pin(&path, &o.name)
             .await
             .context("Could not evaluate pin")?;
-        /* note(piegames): HMU if you ever find yourself using npins on Windows */
+        /* note(piegames): HMU if you ever find yourself using npins on
+         * Windows */
         use std::os::unix::ffi::OsStrExt;
         std::io::stdout()
             .write_all(out_path.as_path().as_os_str().as_bytes())
@@ -1066,8 +1478,8 @@ impl<'a, F: for<'b> Fn(&'b mut std::io::StderrLock, i32)> Animation<'a, F> {
     }
 
     /// Update the set of in_progress pins, redrawing it in the process.
-    /// The closure passed may also print information, which will then be displayed above the
-    /// list of in-progress pins.
+    /// The closure passed may also print information, which will then be
+    /// displayed above the list of in-progress pins.
     fn update_in_progress(
         &'a self,
         stderr: &mut std::io::StderrLock,

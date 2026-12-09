@@ -2,12 +2,20 @@
 //!
 //! This should be preferred over pinning the equivaleng `nixpkgs` git branch.
 
+use crate::{
+    Updatable,
+    build_client,
+    diff,
+    nix,
+};
 use nix_compat::nixhash::NixHash;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::{Updatable, build_client, diff, nix};
-
-/// Stability note: this may change over time as upstream provides other compression algorithms
+/// Stability note: this may change over time as upstream provides other
+/// compression algorithms
 pub const NIXPKGS_ARTIFACT: &str = "nixexprs.tar.xz";
 
 fn default_artifact_path() -> String {
@@ -63,8 +71,8 @@ impl diff::Diff for ChannelHash {
 
 #[async_trait::async_trait]
 impl Updatable for Pin {
-    type Version = ChannelVersion;
     type Hashes = ChannelHash;
+    type Version = ChannelVersion;
 
     async fn update(&self, _old: Option<&ChannelVersion>) -> anyhow::Result<ChannelVersion> {
         /* We want to get from something like https://channels.nixos.org/nixos-21.11

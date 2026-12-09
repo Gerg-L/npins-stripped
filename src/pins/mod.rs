@@ -1,9 +1,21 @@
 //! The npins `Pin` base type
-//! [`Pin`] is the main type for all pins, and then the variants are implemented in submodules.
+//! [`Pin`] is the main type for all pins, and then the variants are implemented
+//! in submodules.
 
-use crate::{Diff, Frozen, OptionExt, Updatable, diff};
+use crate::{
+    Frozen,
+    Updatable,
+    diff,
+    diff::{
+        Diff,
+        OptionExt,
+    },
+};
 use anyhow::Context;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 pub mod channel;
 pub mod container;
@@ -13,13 +25,15 @@ pub mod urlpin;
 
 /// Create the `Pin` type
 ///
-/// We need a type to unify over all possible way to pin a dependency. Normally, this would be done with a trait
-/// and trait objects. However, designing such a trait to be object-safe turns out to be highly non-trivial.
-/// (We'd need the `serde_erase` crate for `Deserialize` alone). Since writing this as an enum is extremely repetitive,
-/// this macro does the work for you.
+/// We need a type to unify over all possible way to pin a dependency. Normally,
+/// this would be done with a trait and trait objects. However, designing such a
+/// trait to be object-safe turns out to be highly non-trivial. (We'd need the
+/// `serde_erase` crate for `Deserialize` alone). Since writing this as an enum
+/// is extremely repetitive, this macro does the work for you.
 ///
-/// For each pin type, call it with `(Name, lower_name, human readable name, Type)`. `Name` will be the name of the enum variant,
-/// `lower_name` will be used for the constructor.
+/// For each pin type, call it with `(Name, lower_name, human readable name,
+/// Type)`. `Name` will be the name of the enum variant, `lower_name` will be
+/// used for the constructor.
 macro_rules! mk_pin {
     ( $(( $name:ident, $lower_name:ident, $human_name:expr, $input_name:path )),* $(,)? ) => {
         /* The type declaration */

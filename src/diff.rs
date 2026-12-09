@@ -16,13 +16,13 @@ impl std::fmt::Display for DiffEntry {
         match change {
             Change::Removed(text) | Change::Changed(text, _) => {
                 writeln!(f, "-    {}: {}", property, text)?;
-            },
+            }
             _ => (),
         }
         match change {
             Change::Added(text) | Change::Changed(_, text) => {
                 writeln!(f, "+    {}: {}", property, text)?;
-            },
+            }
             _ => (),
         }
         Ok(())
@@ -48,10 +48,10 @@ pub fn diff(old: &[(String, String)], new: &[(String, String)]) -> Vec<DiffEntry
                         Change::Changed(old_value, new_value.clone()),
                     ));
                 }
-            },
+            }
             None => {
                 changes.push(DiffEntry(new_key.clone(), Change::Added(new_value.clone())));
-            },
+            }
         }
     }
 

@@ -77,7 +77,7 @@ impl Updatable for Pin {
                     .max()
                     .context("No matching versions found")?
                     .to_string()
-            },
+            }
             /* Simply take latest */
             None => metadata.info.version,
         };
@@ -94,12 +94,12 @@ impl Updatable for Pin {
                         version,
                         old_version,
                     );
-                },
+                }
                 _ => {
                     log::warn!(
                         "This repository does not appear to be following SemVer, so no guarantees on monotonicity can be made."
                     );
-                },
+                }
             }
         }
 

@@ -96,7 +96,7 @@ impl FlakePin {
                     false,
                 )
                 .into()
-            },
+            }
             Github => {
                 let branch = self.fetch_default_branch("https://github.com").await?;
                 git::GitPin::new(
@@ -112,7 +112,7 @@ impl FlakePin {
                     false,
                 )
                 .into()
-            },
+            }
             Git => {
                 let mut ref_ = self.locked.ref_.context("missing ref on git flake input")?;
                 if let Some(shortened) = ref_.strip_prefix("refs/heads/") {
@@ -126,21 +126,21 @@ impl FlakePin {
                     false,
                 )
                 .into()
-            },
+            }
             Tarball => {
                 let url = self
                     .original
                     .url
                     .context("missing url on a tarball flake input")?;
                 urlpin::UrlPin { url, unpack: true }.into()
-            },
+            }
             File => {
                 let url = self
                     .original
                     .url
                     .context("missing url on a file flake input")?;
                 urlpin::UrlPin { url, unpack: false }.into()
-            },
+            }
             Path => anyhow::bail!("Path inputs are currently not supported by npins."),
         })
     }
@@ -156,7 +156,7 @@ impl FlakePin {
                     self.locked.repo.as_ref().unwrap()
                 ))?)
                 .await
-            },
+            }
         }
     }
 }
