@@ -31,12 +31,9 @@ func
             else
               /. + builtins.getEnv "PWD" + "/${ersatz}"
           );
-
       path =
         rec {
           GitRelease = Git;
-          Channel = Tarball;
-
           Git =
             if spec.url != null && !spec.submodules then
               Tarball
@@ -72,15 +69,16 @@ func
                 }
               );
 
-          PyPi = fetchurl {
+          Url = fetchurl {
+            name = "source";
             inherit (spec) url hash;
           };
+          MutableUrl = Url;
 
           Tarball = fetchzip {
             inherit (spec) url hash;
             extension = "tar";
           };
-
         }
         .${spec.type} or (builtins.throw "Unknown source type ${spec.type}");
 
